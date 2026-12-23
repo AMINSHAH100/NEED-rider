@@ -243,23 +243,26 @@ fun ActiveOrderScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Rider Earnings and Tips forced to 0.00
+                    // Route info (deliveryFee and tips strictly hidden from rider)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.Start,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val routeSummary = if (isBn) {
+                            "দূরত্ব: ${order.distanceKm} কি.মি. • ~${order.estimatedMinutes} মিনিট"
+                        } else {
+                            "Distance: ${order.distanceKm} km • ~${order.estimatedMinutes} min"
+                        }
                         Text(
-                            text = if (isBn) "রাইডার আয়: ৳${(order.deliveryFee + order.surgeBonus).toInt()} (ফি ৳${order.deliveryFee.toInt()} + সার্জ ৳${order.surgeBonus.toInt()})" else "Rider Pay: ৳${(order.deliveryFee + order.surgeBonus).toInt()} (Fee ৳${order.deliveryFee.toInt()} + Surge ৳${order.surgeBonus.toInt()})",
+                            text = if (order.surgeBonus > 0.0) {
+                                "$routeSummary • Surge ৳${order.surgeBonus.toInt()}"
+                            } else {
+                                routeSummary
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Tips: ৳0.00",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = OnlineGreen
                         )
                     }
 

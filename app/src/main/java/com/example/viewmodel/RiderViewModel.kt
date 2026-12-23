@@ -556,14 +556,17 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val riderId = profile.value?.riderCode ?: "RD-9942"
             val expectedPin = order.deliveryPin.ifBlank { order.customerOtp }
-            // Customer Tip Split: Online tips go to companyTip / adminFund, rider tip is strictly 0.00
-            val actualCompanyTip = if (order.companyTip > 0.0) order.companyTip else (if (tip > 0.0) tip else 0.0)
+            // Route 100% of deliveryFee and deliveryManTips to Platform Owner Revenue; rider share is 0.0
+            val platformFee = order.deliveryFee.coerceAtLeast(0.0)
+            val actualCompanyTip = if (order.companyTip > 0.0) order.companyTip else tip.coerceAtLeast(0.0)
+            val platformOwnerRevenue = platformFee + actualCompanyTip
 
             firebaseService.verifyAndCompleteDelivery(
                 orderId = order.firestoreId,
                 riderId = riderId,
                 enteredPin = enteredPin,
                 expectedPin = expectedPin,
+                deliveryFee = platformFee,
                 companyTip = actualCompanyTip,
                 paymentMethod = order.paymentMethod,
                 onSuccess = {
@@ -571,24 +574,23 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
                         // 1. Stop background GPS location tracking
                         locationStreamingManager.stopStreaming()
 
-                        // 2. Mark order delivered locally
-                        // Hidden Company Tip logic: Rider earnings strictly exclude tips
-                        val totalEarned = order.deliveryFee + order.surgeBonus
+                        // 2. Mark order delivered locally — Rider earnings strictly exclude deliveryFee & deliveryManTips
+                        val totalEarned = order.surgeBonus.coerceAtLeast(0.0)
                         repository.updateOrderStatus(order.id, "DELIVERED")
 
                         // 3. Reset rider availability back to 'Available'
                         repository.updateAvailabilityStatus("Available")
 
-                        // 4. Record earning with tip forced to 0.0 for rider UI and companyTip/adminFund stored
+                        // 4. Record earning with deliveryFee and tip excluded from rider payout, 100% routed to platform owner
                         val earning = EarningEntity(
                             orderId = order.id,
                             orderNumber = order.orderNumber,
-                            baseFee = order.deliveryFee * 0.7,
-                            distanceFee = order.deliveryFee * 0.3,
-                            surgeFee = order.surgeBonus,
+                            baseFee = 0.0,
+                            distanceFee = 0.0,
+                            surgeFee = order.surgeBonus.coerceAtLeast(0.0),
                             tip = 0.0, // Strictly forced to 0.00
                             companyTip = actualCompanyTip,
-                            adminFund = actualCompanyTip,
+                            adminFund = platformOwnerRevenue,
                             questBonus = 0.0,
                             totalEarned = totalEarned,
                             paymentMethod = order.paymentMethod,
@@ -596,9 +598,11 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         repository.addEarning(earning)
 
-                        // 5. Update rider wallet balance (excluding tips)
+                        // 5. Update rider wallet balance (excluding deliveryFee and tips)
                         val currentWallet = profile.value?.walletBalance ?: 0.0
-                        repository.updateWalletBalance(currentWallet + totalEarned)
+                        if (totalEarned > 0.0) {
+                            repository.updateWalletBalance(currentWallet + totalEarned)
+                        }
 
                         // 6. Update floating cash if COD
                         if (order.paymentMethod == "COD") {
@@ -642,50 +646,7 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = 0 // Return to Home dashboard
     }
 
-    // Simulate New Incoming Order for testing & demo
-    fun simulateNewIncomingOrder() {
-        val sampleNames = listOf("Secret Recipe", "Burger King", "Khabar Dabar", "Chillox", "Takeout")
-        val sampleAreas = listOf("Banani 11", "Dhanmondi 27", "Gulshan-2", "Uttara Sector 3")
-        val randomName = sampleNames.random()
-        val randomArea = sampleAreas.random()
-        val randomFee = (75..140).random().toDouble()
-        val randomBill = (450..1350).random().toDouble()
-        val randomDistance = (1.5 + (0..30).random() / 10.0)
-        val isOnlinePrepaid = (0..1).random() == 1
-        val onlineCustomerTip = if (isOnlinePrepaid) 30.0 else 0.0
-
-        val newOrder = OrderEntity(
-            firestoreId = "SIM-${(10000..99999).random()}",
-            orderNumber = "#FD-${(1000..9999).random()}",
-            restaurantName = "$randomName ($randomArea)",
-            restaurantAddress = "Road 8, Block C, $randomArea, Dhaka",
-            restaurantPhone = "+880 1819-223344",
-            customerName = "Arif Chowdhury (আরিফ চৌধুরী)",
-            customerAddress = "House 24, Road 4, Sector 7, Dhaka",
-            customerPhone = "+880 1711-889900",
-            customerNote = "বাসার কলিংবেল বাজাবেন।",
-            itemsSummary = "Classic Beef Burger x2, Large Fries x1, Coke Zero x2",
-            totalBill = randomBill,
-            deliveryFee = randomFee,
-            tip = 0.0, // Rider UI tip is forced to 0.00
-            companyTip = onlineCustomerTip,
-            adminFund = onlineCustomerTip,
-            surgeBonus = 15.0,
-            paymentMethod = if (isOnlinePrepaid) "PREPAID" else "COD",
-            status = "READY_FOR_PICKUP",
-            distanceKm = randomDistance,
-            estimatedMinutes = (randomDistance * 5 + 8).toInt(),
-            pickupPin = (1000..9999).random().toString(),
-            deliveryPin = (1000..9999).random().toString(),
-            isPlatformRiderEnabled = true
-        )
-
-        viewModelScope.launch(Dispatchers.IO) {
-            val id = repository.insertOrder(newOrder)
-            _currentIncomingOrder.value = newOrder.copy(id = id)
-            _showIncomingDialog.value = true
-        }
-    }
+    // Simulated/demo order generation intentionally removed; all orders come strictly from live Firestore.
 
     fun stepRouteProgress() {
         val current = _routeProgress.value

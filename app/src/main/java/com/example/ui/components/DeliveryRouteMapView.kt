@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DeliveryOrder
@@ -50,40 +51,44 @@ fun DeliveryRouteMapView(
     riderLng: Double = 10.4735,
     isNavigationToCustomer: Boolean = false,
     showExternalNavButton: Boolean = true,
+    animatePulse: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    // Pulsing Radar animation for live GPS beacon
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseRadius by infiniteTransition.animateFloat(
-        initialValue = 14f,
-        targetValue = 38f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseRadius"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseAlpha"
-    )
+    // Single lightweight radar pulse for live GPS beacon (pauses when dialogs/drawer are open)
+    val pulseProgress by if (animatePulse) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseProgress"
+        )
+    } else {
+        remember { mutableStateOf(0.35f) }
+    }
+    val pulseRadius = 14f + 22f * pulseProgress
+    val pulseAlpha = 0.7f * (1f - pulseProgress)
 
-    val routeDashOffset by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = -30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dashOffset"
-    )
+    // Pre-allocate Canvas objects once across frames to avoid GC & UI thread jank
+    val routePath = remember { Path() }
+    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f) }
+    val routeDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(20f, 12f), 0f) }
+    val routeGlowStroke = remember { Stroke(width = 22f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    val routeBorderStroke = remember { Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    val routeDashStroke = remember(routeDashEffect) {
+        Stroke(
+            width = 8f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = routeDashEffect
+        )
+    }
+    val parkCorner = remember { androidx.compose.ui.geometry.CornerRadius(12f, 12f) }
 
     // Function to launch real Turn-by-Turn GPS Navigation (Google Maps)
     val startNavigation = {
@@ -116,18 +121,20 @@ fun DeliveryRouteMapView(
                 color = Color(0xFF14532D).copy(alpha = 0.6f),
                 topLeft = Offset(canvasW * 0.06f, canvasH * 0.10f),
                 size = Size(canvasW * 0.26f, canvasH * 0.24f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+                cornerRadius = parkCorner
             )
             drawRoundRect(
                 color = Color(0xFF14532D).copy(alpha = 0.5f),
                 topLeft = Offset(canvasW * 0.64f, canvasH * 0.56f),
                 size = Size(canvasW * 0.30f, canvasH * 0.32f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+                cornerRadius = parkCorner
             )
 
             // Main A12 / SS206 highway corridors
-            val hLines = listOf(canvasH * 0.32f, canvasH * 0.72f)
-            for (y in hLines) {
+            val h1 = canvasH * 0.32f
+            val h2 = canvasH * 0.72f
+            for (i in 0..1) {
+                val y = if (i == 0) h1 else h2
                 drawLine(
                     color = Color(0xFF475569),
                     start = Offset(0f, y),
@@ -145,12 +152,14 @@ fun DeliveryRouteMapView(
                     start = Offset(0f, y),
                     end = Offset(canvasW, y),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                    pathEffect = gridDashEffect
                 )
             }
 
-            val vLines = listOf(canvasW * 0.25f, canvasW * 0.75f)
-            for (x in vLines) {
+            val v1 = canvasW * 0.25f
+            val v2 = canvasW * 0.75f
+            for (i in 0..1) {
+                val x = if (i == 0) v1 else v2
                 drawLine(
                     color = Color(0xFF475569),
                     start = Offset(x, 0f),
@@ -168,46 +177,38 @@ fun DeliveryRouteMapView(
                     start = Offset(x, 0f),
                     end = Offset(x, canvasH),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                    pathEffect = gridDashEffect
                 )
             }
 
             // Key Route Points:
-            // Point 1: Rider (or Restaurant start)
-            val pRider = Offset(canvasW * 0.25f, canvasH * 0.85f)
-            val pRestaurant = Offset(canvasW * 0.25f, canvasH * 0.32f)
-            val pCorner = Offset(canvasW * 0.75f, canvasH * 0.32f)
-            val pCustomer = Offset(canvasW * 0.75f, canvasH * 0.72f)
+            val pRider = Offset(v1, canvasH * 0.85f)
+            val pRestaurant = Offset(v1, h1)
+            val pCorner = Offset(v2, h1)
+            val pCustomer = Offset(v2, h2)
 
-            // Connect Route Path between Restaurant and Customer
-            val routePath = Path().apply {
-                moveTo(pRestaurant.x, pRestaurant.y)
-                lineTo(pCorner.x, pCorner.y)
-                lineTo(pCustomer.x, pCustomer.y)
-            }
+            routePath.reset()
+            routePath.moveTo(pRestaurant.x, pRestaurant.y)
+            routePath.lineTo(pCorner.x, pCorner.y)
+            routePath.lineTo(pCustomer.x, pCustomer.y)
 
             // Outer route glow
             drawPath(
                 path = routePath,
                 color = OrangePrimary.copy(alpha = 0.35f),
-                style = Stroke(width = 22f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = routeGlowStroke
             )
             // Route white border
             drawPath(
                 path = routePath,
                 color = Color.White,
-                style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = routeBorderStroke
             )
-            // Route animated dash line
+            // Route dash line
             drawPath(
                 path = routePath,
                 color = OrangePrimary,
-                style = Stroke(
-                    width = 8f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 12f), routeDashOffset)
-                )
+                style = routeDashStroke
             )
 
             // 1. Restaurant Pin (Pickup)
@@ -227,180 +228,158 @@ fun DeliveryRouteMapView(
             drawCircle(color = Color.White, radius = 4f, center = pRider)
         }
 
-        // Top Heads-Up Banner with Distance and Payout Euro
-        Card(
+        // Overlay UI kept minimal so the map stays focused on route & distance preview
+        Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(8.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = DarkSurface.copy(alpha = 0.95f))
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Top Compact Route & Distance Bar
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = DarkSurface.copy(alpha = 0.90f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF334155))
             ) {
-                // Route info
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .background(OrangePrimary.copy(alpha = 0.2f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Route,
+                                contentDescription = "রুট দূরত্ব",
+                                tint = OrangePrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${String.format(Locale.US, "%.1f", order.distanceKm)} কি.মি. • ~${order.estimatedMinutes} মি.",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    // Subtle pin legend (Orange = Pickup, Green = Drop-off)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(OrangePrimary, CircleShape)
+                        )
+                        Text(
+                            text = "পিকআপ",
+                            fontSize = 10.sp,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "➔",
+                            fontSize = 10.sp,
+                            color = Color.Gray,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(SuccessGreen, CircleShape)
+                        )
+                        Text(
+                            text = "ডেলিভারি",
+                            fontSize = 10.sp,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Bottom GPS Status & External Navigation Bar
+            if (showExternalNavButton) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DarkSurface.copy(alpha = 0.90f),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(SuccessGreen, CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "লাইভ জিপিএস",
+                                fontSize = 10.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Button(
+                        onClick = { startNavigation() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .size(30.dp)
-                            .background(OrangePrimary.copy(alpha = 0.2f), CircleShape),
-                        contentAlignment = Alignment.Center
+                            .heightIn(min = 38.dp)
+                            .testTag("btn_launch_google_maps_nav")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.TwoWheeler,
-                            contentDescription = null,
-                            tint = OrangePrimary,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = "ম্যাপ নেভিগেশন",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
                         )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "দূরত্ব: ${order.distanceKm} কি.মি.",
-                            fontSize = 12.sp,
+                            text = if (isNavigationToCustomer) "কাস্টমারে নেভিগেশন" else "রেস্তোরাঁয় নেভিগেশন",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "আনুমানিক: ~${order.estimatedMinutes} মিনিট",
-                            fontSize = 10.sp,
-                            color = TextSecondary
-                        )
-                    }
-                }
-
-                // Euro Payout Pill - এই অর্ডার সম্পন্য করলে কত ইউরো পাবে
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = SuccessGreen.copy(alpha = 0.18f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "সম্পন্ন করলে আয়: ",
-                            fontSize = 10.sp,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "€${String.format(Locale.US, "%.2f", order.riderEarningsEuro)}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = SuccessGreen
-                        )
-                    }
-                }
-            }
-        }
-
-        // Pin Badges on Map
-        // Restaurant Tag
-        Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = DarkSurface.copy(alpha = 0.90f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, OrangePrimary),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = 14.dp, y = 58.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Storefront, contentDescription = null, tint = OrangePrimary, modifier = Modifier.size(12.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "পিকআপ: ${order.restaurantName.take(15)}",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        // Customer Tag
-        Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = DarkSurface.copy(alpha = 0.90f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, SuccessGreen),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = (-14).dp, y = if (showExternalNavButton) (-56).dp else (-14).dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.LocationOn, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(12.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "ডেলিভারি: ${order.customerName.take(15)}",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        // Bottom Navigation Bar
-        if (showExternalNavButton) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Live GPS indicator
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = DarkSurface.copy(alpha = 0.9f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(6.dp).background(SuccessGreen, CircleShape))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "লাইভ জিপিএস রুট",
-                            fontSize = 10.sp,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                // Google Maps Turn-by-Turn Navigation Button
-                Button(
-                    onClick = { startNavigation() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .height(38.dp)
-                        .testTag("btn_launch_google_maps_nav")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Navigation,
-                        contentDescription = "Navigate",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (isNavigationToCustomer) "কাস্টমারে নেভিগেশন" else "রেস্তোরাঁয় নেভিগেশন",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
                 }
             }
         }

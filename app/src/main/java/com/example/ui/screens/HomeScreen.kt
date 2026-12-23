@@ -306,8 +306,13 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val paymentSummary = if (currentOrder.paymentMethod == "COD") {
+                                "COD: ৳${String.format("%.0f", currentOrder.totalBill)}"
+                            } else {
+                                "Paid"
+                            }
                             Text(
-                                text = "৳${String.format("%.0f", currentOrder.deliveryFee + currentOrder.surgeBonus)} (${if (currentOrder.paymentMethod == "COD") "COD" else "Paid"}) • Tips: ৳0.00",
+                                text = if (currentOrder.surgeBonus > 0.0) "$paymentSummary • +৳${String.format("%.0f", currentOrder.surgeBonus)}" else paymentSummary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = RiderPrimary
@@ -637,7 +642,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${if (earning.paymentMethod == "COD") "COD" else "Prepaid"} • Tips: ৳0.00",
+                                    text = if (earning.paymentMethod == "COD") "COD" else "Prepaid",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

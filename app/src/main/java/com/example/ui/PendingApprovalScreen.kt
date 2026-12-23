@@ -155,7 +155,10 @@ fun PendingApprovalScreen(
                     InfoRow(label = "নাম", value = profile.fullName.ifBlank { "Rider" })
                     InfoRow(label = "ফোন", value = profile.phoneNumber)
                     InfoRow(label = "ইমেইল ভেরিফিকেশন", value = "ভেরিফাইড ✓")
-                    InfoRow(label = "যানবাহন", value = "${profile.vehicleType} (${profile.vehicleNumber})")
+                    InfoRow(
+                        label = "যানবাহন",
+                        value = if (profile.vehicleNumber.isNotBlank()) "${profile.vehicleType} (${profile.vehicleNumber})" else profile.vehicleType
+                    )
                     InfoRow(label = "লোকেশন", value = profile.city.ifBlank { "Collesalvetti, Italy" })
                     InfoRow(label = "অ্যাডমিন প্যানেল", value = "needadmin.jotpot.it")
                 }

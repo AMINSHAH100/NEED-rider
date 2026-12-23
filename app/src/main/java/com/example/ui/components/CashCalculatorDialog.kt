@@ -59,10 +59,9 @@ fun CashCalculatorDialog(
     isBn: Boolean
 ) {
     var cashReceivedText by remember { mutableStateOf(billAmount.toInt().toString()) }
-    var selectedTip by remember { mutableDoubleStateOf(initialTip) }
 
     val cashReceived = cashReceivedText.toDoubleOrNull() ?: 0.0
-    val netPayable = billAmount + selectedTip
+    val netPayable = billAmount
     val changeToReturn = (cashReceived - netPayable).coerceAtLeast(0.0)
 
     Dialog(onDismissRequest = onDismiss) {
@@ -134,26 +133,6 @@ fun CashCalculatorDialog(
                             )
                         }
 
-                        if (selectedTip > 0) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (isBn) "কাস্টমার বকশিশ (Tip)" else "Customer Tip",
-                                    fontSize = 13.sp,
-                                    color = OnlineGreen
-                                )
-                                Text(
-                                    text = "+৳${String.format("%.0f", selectedTip)}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OnlineGreen
-                                )
-                            }
-                        }
-
                         Divider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
 
                         Row(
@@ -172,62 +151,6 @@ fun CashCalculatorDialog(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = RiderPrimary
                             )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Tip Quick Selectors
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.VolunteerActivism,
-                            contentDescription = null,
-                            tint = Color(0xFFEC4899),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isBn) "কাস্টমার টিপ যোগ করুন (যদি দেয়)" else "Add Customer Tip (Optional)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(0.0, 20.0, 50.0, 100.0).forEach { tipVal ->
-                            val isSelected = selectedTip == tipVal
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        selectedTip = tipVal
-                                        if (cashReceived < billAmount + tipVal) {
-                                            cashReceivedText = (billAmount + tipVal).toInt().toString()
-                                        }
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) Color(0xFFFDF2F8) else MaterialTheme.colorScheme.surfaceVariant,
-                                border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFEC4899)) else null
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (tipVal == 0.0) (if (isBn) "নেই" else "None") else "৳${tipVal.toInt()}",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) Color(0xFFBE185D) else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -352,7 +275,7 @@ fun CashCalculatorDialog(
                 // Confirm button
                 Button(
                     onClick = {
-                        onConfirm(cashReceived, changeToReturn, selectedTip)
+                        onConfirm(cashReceived, changeToReturn, 0.0)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

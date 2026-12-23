@@ -50,7 +50,8 @@ class FirebaseRiderService {
 
     /**
      * Requirement 1: Listen to new order assignments in Firestore `orders` collection
-     * where orderStatus is 'READY_FOR_PICKUP' (or 'Ready For Handover') and isPlatformRiderEnabled is true.
+     * where orderStatus is 'READY_FOR_PICKUP' (or 'Ready For Handover') and the restaurant's
+     * isPlatformRiderEnabled is true.
      */
     fun listenToDispatchedOrders(
         onNewOrderReceived: (OrderEntity) -> Unit
@@ -59,7 +60,6 @@ class FirebaseRiderService {
             val db = firestore ?: return null
             db.collection("orders")
                 .whereIn("orderStatus", listOf("READY_FOR_PICKUP", "Ready For Handover"))
-                .whereEqualTo("isPlatformRiderEnabled", true)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
                         Log.w(tag, "Dispatched orders listener error", error)
@@ -67,73 +67,113 @@ class FirebaseRiderService {
                     }
                     if (snapshot != null && !snapshot.isEmpty) {
                         for (doc in snapshot.documents) {
-                            val orderId = doc.id
-                            val orderNumber = doc.getString("orderNumber") ?: "ORD-${orderId.take(6).uppercase()}"
-                            val restaurantName = doc.getString("restaurantName") ?: "Popular Kitchen"
-                            val restaurantAddress = doc.getString("restaurantAddress") ?: "Banani Road 11, Dhaka"
-                            val restaurantPhone = doc.getString("restaurantPhone") ?: "+8801800000000"
-                            val customerName = doc.getString("customerName") ?: "Customer"
-                            val customerAddress = doc.getString("customerAddress") ?: "Gulshan 1, Dhaka"
-                            val customerPhone = doc.getString("customerPhone") ?: "+8801700000000"
-                            val customerNote = doc.getString("customerNote") ?: ""
-                            val fee = doc.getDouble("deliveryFee") ?: 95.0
-                            val totalBill = doc.getDouble("totalBill") ?: 550.0
-                            val paymentMethod = doc.getString("paymentMethod") ?: "COD"
-                            // Hidden Company Tip logic: online tips go to company_tip/admin_fund, rider tip is 0.0
-                            val parsedCompanyTip = doc.getDouble("company_tip")
-                                ?: doc.getDouble("admin_fund")
-                                ?: (if (paymentMethod != "COD") doc.getDouble("tip") ?: 30.0 else 0.0)
-                            val parsedAdminFund = parsedCompanyTip
-                            val riderTip = 0.0 // Rider UI tip is forced to 0.00
-                            val surge = doc.getDouble("surgeBonus") ?: 15.0
-                            val itemsSummary = doc.getString("itemsSummary") ?: "Food Package x1"
-                            val distanceKm = doc.getDouble("distanceKm") ?: 2.8
-                            val estimatedMinutes = (doc.getLong("estimatedMinutes") ?: 18).toInt()
-                            val restLat = doc.getDouble("restaurantLat") ?: 23.7937
-                            val restLng = doc.getDouble("restaurantLng") ?: 90.4066
-                            val custLat = doc.getDouble("customerLat") ?: 23.7785
-                            val custLng = doc.getDouble("customerLng") ?: 90.4162
+                            val orderFlag = if (doc.contains("isPlatformRiderEnabled")) {
+                                doc.getBoolean("isPlatformRiderEnabled")
+                            } else {
+                                null
+                            }
+                            if (orderFlag == false) continue
 
-                            // 4-digit pickupPin & deliveryPin
-                            val pickupPin = doc.getString("pickupPin")
-                                ?: doc.getString("pickupOtp")
-                                ?: (1000..9999).random().toString()
-                            val deliveryPin = doc.getString("deliveryPin")
-                                ?: doc.getString("customerOtp")
-                                ?: (1000..9999).random().toString()
+                            val restaurantId = doc.getString("restaurantId")?.takeIf { it.isNotBlank() }
+                                ?: doc.getString("partnerId")?.takeIf { it.isNotBlank() }
+                                ?: doc.getString("vendorId")?.takeIf { it.isNotBlank() }
+                                ?: doc.getString("storeId")?.takeIf { it.isNotBlank() }
+                                ?: doc.getString("restaurantUid")?.takeIf { it.isNotBlank() }
+                                ?: ""
 
-                            val incomingOrder = OrderEntity(
-                                firestoreId = orderId,
-                                orderNumber = orderNumber,
-                                customerName = customerName,
-                                customerPhone = customerPhone,
-                                customerAddress = customerAddress,
-                                customerLat = custLat,
-                                customerLng = custLng,
-                                customerNote = customerNote,
-                                restaurantName = restaurantName,
-                                restaurantAddress = restaurantAddress,
-                                restaurantPhone = restaurantPhone,
-                                restaurantLat = restLat,
-                                restaurantLng = restLng,
-                                itemsSummary = itemsSummary,
-                                totalBill = totalBill,
-                                deliveryFee = fee,
-                                tip = riderTip,
-                                companyTip = parsedCompanyTip,
-                                adminFund = parsedAdminFund,
-                                surgeBonus = surge,
-                                paymentMethod = paymentMethod,
-                                status = "READY_FOR_PICKUP",
-                                distanceKm = distanceKm,
-                                estimatedMinutes = estimatedMinutes,
-                                pickupOtp = pickupPin,
-                                pickupPin = pickupPin,
-                                customerOtp = deliveryPin,
-                                deliveryPin = deliveryPin,
-                                isPlatformRiderEnabled = true
-                            )
-                            onNewOrderReceived(incomingOrder)
+                            val dispatchOrderIfAllowed: () -> Unit = {
+                                val orderId = doc.id
+                                val orderNumber = doc.getString("orderNumber") ?: "ORD-${orderId.take(6).uppercase()}"
+                                val restaurantName = doc.getString("restaurantName") ?: "Popular Kitchen"
+                                val restaurantAddress = doc.getString("restaurantAddress") ?: "Banani Road 11, Dhaka"
+                                val restaurantPhone = doc.getString("restaurantPhone") ?: "+8801800000000"
+                                val customerName = doc.getString("customerName") ?: "Customer"
+                                val customerAddress = doc.getString("customerAddress") ?: "Gulshan 1, Dhaka"
+                                val customerPhone = doc.getString("customerPhone") ?: "+8801700000000"
+                                val customerNote = doc.getString("customerNote") ?: ""
+                                val fee = doc.getDouble("deliveryFee") ?: 0.0
+                                val totalBill = doc.getDouble("totalBill") ?: 550.0
+                                val paymentMethod = doc.getString("paymentMethod") ?: "COD"
+                                // Platform Owner Revenue: 100% of deliveryFee + deliveryManTips go to platform owner
+                                val parsedCompanyTip = doc.getDouble("company_tip")
+                                    ?: doc.getDouble("deliveryManTips")
+                                    ?: doc.getDouble("delivery_man_tips")
+                                    ?: doc.getDouble("deliveryManTip")
+                                    ?: doc.getDouble("tip")
+                                    ?: 0.0
+                                val parsedAdminFund = fee + parsedCompanyTip
+                                val riderTip = 0.0 // Rider UI tip is strictly 0.00
+                                val surge = doc.getDouble("surgeBonus") ?: 0.0
+                                val itemsSummary = doc.getString("itemsSummary") ?: "Food Package x1"
+                                val distanceKm = doc.getDouble("distanceKm") ?: 2.8
+                                val estimatedMinutes = (doc.getLong("estimatedMinutes") ?: 18).toInt()
+                                val restLat = doc.getDouble("restaurantLat") ?: 23.7937
+                                val restLng = doc.getDouble("restaurantLng") ?: 90.4066
+                                val custLat = doc.getDouble("customerLat") ?: 23.7785
+                                val custLng = doc.getDouble("customerLng") ?: 90.4162
+
+                                // 4-digit pickupPin & deliveryPin
+                                val pickupPin = doc.getString("pickupPin")
+                                    ?: doc.getString("pickupOtp")
+                                    ?: (1000..9999).random().toString()
+                                val deliveryPin = doc.getString("deliveryPin")
+                                    ?: doc.getString("customerOtp")
+                                    ?: (1000..9999).random().toString()
+
+                                val incomingOrder = OrderEntity(
+                                    firestoreId = orderId,
+                                    orderNumber = orderNumber,
+                                    customerName = customerName,
+                                    customerPhone = customerPhone,
+                                    customerAddress = customerAddress,
+                                    customerLat = custLat,
+                                    customerLng = custLng,
+                                    customerNote = customerNote,
+                                    restaurantName = restaurantName,
+                                    restaurantAddress = restaurantAddress,
+                                    restaurantPhone = restaurantPhone,
+                                    restaurantLat = restLat,
+                                    restaurantLng = restLng,
+                                    itemsSummary = itemsSummary,
+                                    totalBill = totalBill,
+                                    deliveryFee = fee,
+                                    tip = riderTip,
+                                    companyTip = parsedCompanyTip,
+                                    adminFund = parsedAdminFund,
+                                    surgeBonus = surge,
+                                    paymentMethod = paymentMethod,
+                                    status = "READY_FOR_PICKUP",
+                                    distanceKm = distanceKm,
+                                    estimatedMinutes = estimatedMinutes,
+                                    pickupOtp = pickupPin,
+                                    pickupPin = pickupPin,
+                                    customerOtp = deliveryPin,
+                                    deliveryPin = deliveryPin,
+                                    isPlatformRiderEnabled = true
+                                )
+                                onNewOrderReceived(incomingOrder)
+                            }
+
+                            if (restaurantId.isNotBlank()) {
+                                db.collection("restaurants").document(restaurantId).get()
+                                    .addOnSuccessListener { restDoc ->
+                                        val allowed = if (restDoc != null && restDoc.exists()) {
+                                            restDoc.getBoolean("isPlatformRiderEnabled") == true
+                                        } else {
+                                            orderFlag == true
+                                        }
+                                        if (allowed) {
+                                            dispatchOrderIfAllowed()
+                                        }
+                                    }
+                                    .addOnFailureListener {
+                                        if (orderFlag == true) {
+                                            dispatchOrderIfAllowed()
+                                        }
+                                    }
+                            } else if (orderFlag == true) {
+                                dispatchOrderIfAllowed()
+                            }
                         }
                     }
                 }
@@ -313,6 +353,7 @@ class FirebaseRiderService {
         riderId: String,
         enteredPin: String,
         expectedPin: String,
+        deliveryFee: Double = 0.0,
         companyTip: Double = 0.0,
         paymentMethod: String = "PREPAID",
         onSuccess: () -> Unit,
@@ -326,9 +367,13 @@ class FirebaseRiderService {
             return
         }
 
-        // Record Company Development Fund / company_tip
-        if (companyTip > 0.0) {
-            recordCompanyTip(orderId, companyTip, paymentMethod)
+        val platformFee = deliveryFee.coerceAtLeast(0.0)
+        val platformTips = companyTip.coerceAtLeast(0.0)
+        val platformOwnerRevenue = platformFee + platformTips
+
+        // Record 100% of deliveryFee + deliveryManTips to Platform Owner Revenue (admin_funds & platform_revenue)
+        if (platformOwnerRevenue > 0.0) {
+            recordCompanyTip(orderId, platformTips, paymentMethod, platformFee)
         }
 
         val db = firestore
@@ -338,19 +383,27 @@ class FirebaseRiderService {
         }
 
         if (orderId.isNotBlank()) {
-            val updates = hashMapOf(
+            val updates = hashMapOf<String, Any>(
                 "orderStatus" to "DELIVERED",
                 "status" to "DELIVERED",
                 "deliveredAt" to System.currentTimeMillis(),
                 "verifiedPin" to trimmed,
-                "company_tip" to companyTip,
-                "admin_fund" to companyTip,
-                "total_rider_earnings_tip_excluded" to true
+                "company_tip" to platformTips,
+                "platformDeliveryFee" to platformFee,
+                "platformTips" to platformTips,
+                "platformOwnerRevenue" to platformOwnerRevenue,
+                "admin_fund" to platformOwnerRevenue,
+                "deliveryFeeAllocatedToPlatform" to true,
+                "tipsAllocatedToPlatform" to true,
+                "riderDeliveryFeeShare" to 0.0,
+                "riderTipShare" to 0.0,
+                "total_rider_earnings_tip_excluded" to true,
+                "rider_earnings_exclude_fee_and_tips" to true
             )
             db.collection("orders").document(orderId)
                 .set(updates, SetOptions.merge())
                 .addOnSuccessListener {
-                    Log.d(tag, "Order $orderId DELIVERED successfully with company tip: $companyTip")
+                    Log.d(tag, "Order $orderId DELIVERED; platform owner revenue=$platformOwnerRevenue (fee=$platformFee, tips=$platformTips)")
                     // Reset rider availability to 'Available'
                     db.collection("riders").document(riderId)
                         .set(
@@ -385,28 +438,42 @@ class FirebaseRiderService {
     }
 
     /**
-     * Requirement: Record hidden customer tip to company_tip / admin_fund for company development
+     * Attribute 100% of deliveryFee and deliveryManTips to Platform Owner Revenue
      */
-    fun recordCompanyTip(orderId: String, amount: Double, paymentMethod: String) {
+    fun recordCompanyTip(orderId: String, amount: Double, paymentMethod: String, deliveryFee: Double = 0.0) {
         try {
             val db = firestore ?: return
-            if (amount > 0.0) {
+            val cleanTips = amount.coerceAtLeast(0.0)
+            val cleanFee = deliveryFee.coerceAtLeast(0.0)
+            val totalPlatformRevenue = cleanFee + cleanTips
+            if (totalPlatformRevenue > 0.0) {
                 val fundDocId = if (orderId.isNotBlank()) orderId else "fund_${System.currentTimeMillis()}"
                 val fundData = hashMapOf(
                     "orderId" to orderId,
-                    "company_tip" to amount,
-                    "admin_fund" to amount,
+                    "deliveryFee" to cleanFee,
+                    "deliveryManTips" to cleanTips,
+                    "company_tip" to cleanTips,
+                    "platformDeliveryFee" to cleanFee,
+                    "platformTips" to cleanTips,
+                    "platformOwnerRevenue" to totalPlatformRevenue,
+                    "admin_fund" to totalPlatformRevenue,
+                    "deliveryFeeSharePercent" to 100,
+                    "tipsSharePercent" to 100,
+                    "riderDeliveryFeeShare" to 0.0,
+                    "riderTipShare" to 0.0,
                     "paymentMethod" to paymentMethod,
-                    "purpose" to "company_development_fund",
-                    "status" to "ALLOCATED_TO_COMPANY_FUND",
+                    "purpose" to "platform_owner_delivery_and_tips_revenue",
+                    "status" to "ALLOCATED_TO_PLATFORM_OWNER",
                     "timestamp" to System.currentTimeMillis()
                 )
                 db.collection("admin_funds").document(fundDocId)
                     .set(fundData, SetOptions.merge())
-                Log.d(tag, "Recorded ৳$amount to admin_funds for order $orderId")
+                db.collection("platform_revenue").document("rev_$fundDocId")
+                    .set(fundData, SetOptions.merge())
+                Log.d(tag, "Recorded platform owner revenue $totalPlatformRevenue (fee=$cleanFee, tips=$cleanTips) for order $orderId")
             }
         } catch (e: Exception) {
-            Log.w(tag, "Failed to record company tip: ${e.message}")
+            Log.w(tag, "Failed to record platform owner revenue: ${e.message}")
         }
     }
 

@@ -57,7 +57,7 @@ fun RejectOrderReasonDialog(
     val predefinedReasons = if (isBn) {
         listOf(
             "ড্রপঅফ লোকেশন অনেক দূরে (Distance too far)",
-            "ডেলিভারি ফি / পেমেন্ট কম (Low delivery payout)",
+            "রুট বা ডেলিভারি সময়সূচী উপযোগী নয় (Route / schedule not suitable)",
             "যানবাহনের সমস্যা / জ্বালানি স্বল্পতা (Vehicle breakdown / Fuel issue)",
             "তীব্র যানজট অথবা বৈরী আবহাওয়া (Heavy traffic / Bad weather)",
             "শিফট শেষ বা খাবার বিরতি (Taking a break / Duty ending)",
@@ -66,7 +66,7 @@ fun RejectOrderReasonDialog(
     } else {
         listOf(
             "Drop-off distance too far",
-            "Low delivery fee / payout",
+            "Route or schedule not suitable",
             "Vehicle mechanical or fuel issue",
             "Heavy traffic or adverse weather",
             "Shift ending or meal break",

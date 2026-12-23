@@ -36,8 +36,13 @@ import java.util.Locale
 @Composable
 fun RiderProfileDialog(
     profile: RiderProfile,
+    allowDutyToggle: Boolean = true,
+    allowSosButton: Boolean = true,
+    showDeliveryManTips: Boolean = true,
     onDismiss: () -> Unit,
     onToggleDuty: () -> Unit,
+    onOpenCashDeposit: () -> Unit = {},
+    onOpenSos: (() -> Unit)? = null,
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -229,6 +234,10 @@ fun RiderProfileDialog(
                         title = "আজকের আয়",
                         value = "€${String.format(Locale.US, "%.2f", profile.todayEarnings)}",
                         color = OrangePrimary,
+                        subtitleBadge = if (showDeliveryManTips && profile.todayTipsEuro > 0.0) {
+                            "টিপস €${String.format(Locale.US, "%.2f", profile.todayTipsEuro)}"
+                        } else null,
+                        subtitleColor = CashGold,
                         modifier = Modifier.weight(1f)
                     )
                     ProfileStatItem(
@@ -238,10 +247,16 @@ fun RiderProfileDialog(
                         modifier = Modifier.weight(1f)
                     )
                     ProfileStatItem(
-                        title = "ক্যাশ ব্যালেন্স",
+                        title = "ক্যাশ ব্যালেন্স • জমা দিন",
                         value = "€${String.format(Locale.US, "%.2f", profile.cashInHand)}",
                         color = BlueAccent,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDismiss()
+                                onOpenCashDeposit()
+                            }
                     )
                 }
 
@@ -423,16 +438,21 @@ fun RiderProfileDialog(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = if (profile.isOnline) "নতুন অর্ডার আসার জন্য সক্রিয়" else "অর্ডার আসা বন্ধ আছে",
+                                    text = when {
+                                        !allowDutyToggle -> "অ্যাডমিন থেকে ডিউটি পরিবর্তন লক করা"
+                                        profile.isOnline -> "নতুন অর্ডার আসার জন্য সক্রিয়"
+                                        else -> "অর্ডার আসা বন্ধ আছে"
+                                    },
                                     fontSize = 11.sp,
-                                    color = TextSecondary
+                                    color = if (!allowDutyToggle) OrangeSecondary else TextSecondary
                                 )
                             }
                         }
 
                         Switch(
                             checked = profile.isOnline,
-                            onCheckedChange = { onToggleDuty() },
+                            enabled = allowDutyToggle,
+                            onCheckedChange = { if (allowDutyToggle) onToggleDuty() },
                             colors = SwitchDefaults.colors(checkedThumbColor = OrangePrimary)
                         )
                     }
@@ -440,23 +460,33 @@ fun RiderProfileDialog(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Action Buttons: Help & Logout
+                // Action Buttons: SOS (Admin controlled) & Logout
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
-                            try { context.startActivity(intent) } catch (_: Exception) {}
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
-                    ) {
-                        Icon(Icons.Default.Sos, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("জরুরি SOS", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (allowSosButton) {
+                        OutlinedButton(
+                            onClick = {
+                                if (onOpenSos != null) {
+                                    onDismiss()
+                                    onOpenSos()
+                                } else {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
+                                    try { context.startActivity(intent) } catch (_: Exception) {}
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("btn_profile_sos"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
+                        ) {
+                            Icon(Icons.Default.Sos, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("জরুরি SOS", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     Button(
@@ -466,6 +496,7 @@ fun RiderProfileDialog(
                         },
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("btn_profile_logout"),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A1515), contentColor = ErrorRed)
@@ -536,6 +567,8 @@ private fun ProfileStatItem(
     title: String,
     value: String,
     color: Color,
+    subtitleBadge: String? = null,
+    subtitleColor: Color = color,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -559,6 +592,15 @@ private fun ProfileStatItem(
                 fontSize = 10.sp,
                 color = TextSecondary
             )
+            if (!subtitleBadge.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitleBadge,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = subtitleColor
+                )
+            }
         }
     }
 }
