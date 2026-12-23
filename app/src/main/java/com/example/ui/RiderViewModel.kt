@@ -2752,21 +2752,29 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
 
         val capabilities = StripeTerminalBridge.inspectCapabilities(getApplication())
         stripeRequestJob?.cancel()
+        if (!useBluetoothReader) {
+            StripeTerminalBridge.cancelActiveOperation()
+        }
         _stripePaymentSession.value = current.copy(
             activeMethod = method,
             phase = StripeCollectionPhase.CHECKING_HARDWARE,
             terminalCapabilities = capabilities,
             errorMessage = null,
-            statusMessage = "ডিভাইসের NFC ও Stripe Terminal হার্ডওয়্যার যাচাই করা হচ্ছে..."
+            statusMessage = if (!useBluetoothReader) "1. Initializing Terminal..." else "ডিভাইসের Bluetooth ও Stripe Terminal হার্ডওয়্যার যাচাই করা হচ্ছে..."
         )
 
-        stripeRequestJob = viewModelScope.launch {
-            val reqId = StripePaymentService.publishTerminalCollectionRequest(
-                order = targetOrder,
-                amountEuro = targetOrder.effectiveOrderTotalEuro.coerceAtLeast(current.amountEuro),
-                riderProfile = _riderProfile.value,
-                method = method
-            )
+        stripeRequestJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            val reqId = try {
+                StripePaymentService.publishTerminalCollectionRequest(
+                    order = targetOrder,
+                    amountEuro = targetOrder.effectiveOrderTotalEuro.coerceAtLeast(current.amountEuro),
+                    riderProfile = _riderProfile.value,
+                    method = method
+                )
+            } catch (e: Exception) {
+                android.util.Log.w("RiderViewModel", "publishTerminalCollectionRequest failed (continuing Tap to Pay): ${e.message}")
+                "term_local_${targetOrder.id}_${System.currentTimeMillis()}"
+            }
 
             val riderId = _riderProfile.value.riderId.ifBlank { _riderProfile.value.authUid }
             val hardwareReady = if (useBluetoothReader) capabilities.isBluetoothReaderHardwareReady else capabilities.isTapToPayHardwareReady
@@ -2797,6 +2805,14 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
                 .trim()
                 .takeIf { it.startsWith("https://", ignoreCase = true) }
                 ?: StripePaymentService.DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
+            val paymentIntentEndpoint = config.terminalPaymentIntentEndpoint
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: StripePaymentService.DEFAULT_TERMINAL_PAYMENT_INTENT_ENDPOINT
+            val resolvedLocationId = config.terminalLocationId
+                .trim()
+                .takeIf { it.startsWith("tml_") }
+                ?: StripePaymentService.DEFAULT_TERMINAL_LOCATION_ID
             val amountDue = targetOrder.effectiveOrderTotalEuro.coerceAtLeast(current.amountEuro)
 
             if (!useBluetoothReader) {
@@ -2807,19 +2823,34 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
                         amountEuro = amountDue,
                         riderId = riderId,
                         tokenEndpoint = tokenEndpoint,
-                        paymentIntentEndpoint = config.terminalPaymentIntentEndpoint,
-                        locationId = config.terminalLocationId,
+                        paymentIntentEndpoint = paymentIntentEndpoint,
+                        locationId = resolvedLocationId,
                         isSimulated = false,
                         onStatusUpdate = { status ->
                             android.util.Log.i("RiderViewModel", "TapToPay status: $status")
-                            val cur = _stripePaymentSession.value
-                            if (cur != null && cur.orderId == targetOrder.id && !cur.isPaid) {
-                                _stripePaymentSession.value = cur.copy(
-                                    requestId = reqId,
-                                    phase = StripeCollectionPhase.WAITING_FOR_TAP,
-                                    statusMessage = status,
-                                    errorMessage = null
-                                )
+                            val updateBlock = {
+                                val cur = _stripePaymentSession.value
+                                if (cur != null && cur.orderId == targetOrder.id && !cur.isPaid) {
+                                    val nextPhase = when {
+                                        status.startsWith("1.") -> StripeCollectionPhase.CHECKING_HARDWARE
+                                        status.startsWith("2.") || status.startsWith("3.") -> StripeCollectionPhase.DISCOVERING_READER
+                                        status.startsWith("6.") -> StripeCollectionPhase.PROCESSING_TERMINAL
+                                        else -> StripeCollectionPhase.WAITING_FOR_TAP
+                                    }
+                                    _stripePaymentSession.value = cur.copy(
+                                        requestId = reqId,
+                                        phase = nextPhase,
+                                        statusMessage = status,
+                                        errorMessage = null
+                                    )
+                                }
+                            }
+                            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                                updateBlock()
+                            } else {
+                                viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                    updateBlock()
+                                }
                             }
                         }
                     )
@@ -2876,17 +2907,18 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
 
             val tokenResult = StripePaymentService.fetchTerminalConnectionToken(
                 riderId = riderId,
-                endpointUrl = tokenEndpoint
+                endpointUrl = tokenEndpoint,
+                locationId = resolvedLocationId
             )
 
-            val intentResult = if (tokenResult.isSuccess && config.terminalPaymentIntentEndpoint.startsWith("https://", ignoreCase = true)) {
+            val intentResult = if (tokenResult.isSuccess && paymentIntentEndpoint.startsWith("https://", ignoreCase = true)) {
                 StripeTerminalBridge.createTerminalPaymentIntent(
-                    endpointUrl = config.terminalPaymentIntentEndpoint,
+                    endpointUrl = paymentIntentEndpoint,
                     order = targetOrder,
                     amountEuro = amountDue,
                     riderId = riderId,
                     method = method,
-                    locationId = config.terminalLocationId
+                    locationId = resolvedLocationId
                 )
             } else {
                 null

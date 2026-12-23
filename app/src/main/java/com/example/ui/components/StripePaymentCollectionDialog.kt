@@ -188,24 +188,49 @@ fun StripePaymentCollectionDialog(
                             tint = statusAccent,
                             modifier = Modifier.size(18.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        val isTerminalRunning = !session.isPaid && (
+                            session.phase == StripeCollectionPhase.CHECKING_HARDWARE ||
+                                session.phase == StripeCollectionPhase.DISCOVERING_READER ||
+                                session.phase == StripeCollectionPhase.WAITING_FOR_TAP ||
+                                session.phase == StripeCollectionPhase.PROCESSING_TERMINAL
+                            )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
                                 text = when {
                                     session.isPaid -> "অর্ডার স্ট্যাটাস: Paid (রিয়েল-টাইম সিঙ্ক সম্পন্ন)"
                                     session.phase == StripeCollectionPhase.ERROR -> "সংযোগ বা হার্ডওয়্যার নির্দেশনা"
+                                    isTerminalRunning && session.statusMessage.isNotBlank() -> session.statusMessage
                                     else -> "রিয়েল-টাইম ওয়েবহুক সিঙ্ক সক্রিয় (অপেক্ষমাণ)"
                                 },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = statusAccent
                             )
-                            val detailText = session.errorMessage?.takeIf { it.isNotBlank() } ?: session.statusMessage
+                            val detailText = when {
+                                !session.errorMessage.isNullOrBlank() -> session.errorMessage
+                                isTerminalRunning -> "রিয়েল-টাইম ওয়েবহুক সিঙ্ক সক্রিয়"
+                                else -> session.statusMessage
+                            }
                             if (detailText.isNotBlank()) {
                                 Text(
                                     text = detailText,
                                     fontSize = 11.sp,
-                                    color = Color.LightGray,
+                                    color = if (session.phase == StripeCollectionPhase.ERROR) Color.White else Color.LightGray,
                                     lineHeight = 15.sp
+                                )
+                            }
+                            if (isTerminalRunning) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                    color = statusAccent,
+                                    trackColor = statusAccent.copy(alpha = 0.2f)
                                 )
                             }
                         }
@@ -636,7 +661,13 @@ fun StripePaymentCollectionDialog(
                                 }
 
                                 Button(
-                                    onClick = { onRetryTerminal(isBluetoothMode) },
+                                    onClick = {
+                                        android.util.Log.i(
+                                            "StripePaymentDialog",
+                                            "Terminal action button clicked: isBluetoothMode=$isBluetoothMode activeMethod=${session.activeMethod}"
+                                        )
+                                        onRetryTerminal(isBluetoothMode)
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)

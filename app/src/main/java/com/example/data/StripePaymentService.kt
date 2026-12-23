@@ -40,6 +40,9 @@ object StripePaymentService {
     private const val COLLECTION_ACCOUNTING_TRANSACTIONS = "accounting_transactions"
     const val DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT =
         "https://europe-west8-need-fd213.cloudfunctions.net/createTerminalConnectionToken"
+    const val DEFAULT_TERMINAL_PAYMENT_INTENT_ENDPOINT =
+        "https://europe-west8-need-fd213.cloudfunctions.net/createTerminalPaymentIntent"
+    const val DEFAULT_TERMINAL_LOCATION_ID = "tml_G6s7hQANpPd8lp"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient: OkHttpClient by lazy {
@@ -713,10 +716,12 @@ object StripePaymentService {
      */
     suspend fun fetchTerminalConnectionToken(
         riderId: String,
-        endpointUrl: String = DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
+        endpointUrl: String = DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT,
+        locationId: String = DEFAULT_TERMINAL_LOCATION_ID
     ): Result<String> = withContext(Dispatchers.IO) {
         val targetUrl = endpointUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
             ?: DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
+        val resolvedLocationId = locationId.trim().ifBlank { DEFAULT_TERMINAL_LOCATION_ID }
         runCatching {
             val idToken = runCatching {
                 FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
@@ -724,6 +729,8 @@ object StripePaymentService {
             val payload = JSONObject().apply {
                 put("riderId", riderId)
                 put("role", "rider")
+                put("terminalLocationId", resolvedLocationId)
+                put("locationId", resolvedLocationId)
             }
             val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
@@ -733,6 +740,7 @@ object StripePaymentService {
             if (!idToken.isNullOrBlank()) {
                 reqBuilder.addHeader("Authorization", "Bearer $idToken")
             }
+            Log.i(TAG, "fetchTerminalConnectionToken POST $targetUrl locationId=$resolvedLocationId")
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
@@ -744,7 +752,7 @@ object StripePaymentService {
                             ?.takeIf { it.isNotBlank() }
                             ?: errJson.optString("error").takeIf { it.isNotBlank() && !it.startsWith("{") }
                             ?: errJson.optString("message")
-                    }.getOrDefault("").trim()
+                    }.getOrDefault("").trim().ifBlank { raw.trim().take(240) }
                     val msg = if (serverError.isNotBlank()) {
                         "Terminal connection_token HTTP ${resp.code}: $serverError"
                     } else {

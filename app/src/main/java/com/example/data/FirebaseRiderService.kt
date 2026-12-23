@@ -2582,9 +2582,21 @@ object FirebaseRiderService {
                     StripePaymentService.DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
                 }
             },
-            terminalPaymentIntentEndpoint = resolveField("stripeTerminalIntentEndpoint", ""),
+            terminalPaymentIntentEndpoint = resolveField("stripeTerminalIntentEndpoint", "").trim().let { raw ->
+                if (raw.startsWith("https://", ignoreCase = true)) {
+                    raw
+                } else {
+                    StripePaymentService.DEFAULT_TERMINAL_PAYMENT_INTENT_ENDPOINT
+                }
+            },
             payPortalBaseUrl = resolveField("stripePayPortalBaseUrl", ""),
-            terminalLocationId = resolveField("stripeTerminalLocationId", ""),
+            terminalLocationId = resolveField("stripeTerminalLocationId", "").trim().let { raw ->
+                if (raw.startsWith("tml_")) {
+                    raw
+                } else {
+                    StripePaymentService.DEFAULT_TERMINAL_LOCATION_ID
+                }
+            },
             merchantDisplayName = resolveField("stripeMerchantDisplayName", "Food Rider"),
             currency = resolveField("stripeCurrency", "eur"),
             tapToPayEnabled = resolvedControls.stripeTapToPayEnabled,

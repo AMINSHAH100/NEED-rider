@@ -56,13 +56,18 @@ import kotlin.math.roundToLong
  */
 object StripeTerminalBridge {
     private const val TAG = "StripeTerminalBridge"
-    const val DEFAULT_TERMINAL_LOCATION_ID = "tml_GGs7hQAMpPd8lp"
+    const val DEFAULT_TERMINAL_LOCATION_ID = StripePaymentService.DEFAULT_TERMINAL_LOCATION_ID
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     @Volatile
     private var activeTokenEndpoint: String = StripePaymentService.DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
 
     @Volatile
     private var activeRiderId: String = ""
+
+    @Volatile
+    private var activeLocationId: String = DEFAULT_TERMINAL_LOCATION_ID
 
     @Volatile
     private var activeDiscoveryCancelable: Cancelable? = null
@@ -100,11 +105,13 @@ object StripeTerminalBridge {
                 .takeIf { it.startsWith("https://", ignoreCase = true) }
                 ?: StripePaymentService.DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
             val riderId = activeRiderId
+            val locationId = activeLocationId
             Thread {
                 val result = runBlocking {
                     StripePaymentService.fetchTerminalConnectionToken(
                         riderId = riderId,
-                        endpointUrl = endpoint
+                        endpointUrl = endpoint,
+                        locationId = locationId
                     )
                 }
                 result.onSuccess { secret ->
@@ -185,7 +192,11 @@ object StripeTerminalBridge {
 
     private fun reportStep(step: String, onStatusUpdate: (String) -> Unit) {
         Log.i(TAG, step)
-        onStatusUpdate(step)
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            onStatusUpdate(step)
+        } else {
+            mainHandler.post { onStatusUpdate(step) }
+        }
     }
 
     private fun formatTerminalError(step: String, e: TerminalException): String {
@@ -211,12 +222,14 @@ object StripeTerminalBridge {
     fun ensureInitialized(
         context: Context,
         tokenEndpoint: String,
-        riderId: String
+        riderId: String,
+        locationId: String = DEFAULT_TERMINAL_LOCATION_ID
     ): Result<Unit> {
         activeTokenEndpoint = tokenEndpoint.trim()
             .takeIf { it.startsWith("https://", ignoreCase = true) }
             ?: StripePaymentService.DEFAULT_TERMINAL_CONNECTION_TOKEN_ENDPOINT
         activeRiderId = riderId
+        activeLocationId = locationId.trim().ifBlank { DEFAULT_TERMINAL_LOCATION_ID }
 
         return runCatching {
             if (!Terminal.isInitialized()) {
@@ -261,7 +274,7 @@ object StripeTerminalBridge {
 
             // 1. Initialize Terminal SDK with live connection_token provider
             reportStep("1. Initializing Terminal...", onStatusUpdate)
-            val initRes = ensureInitialized(context, tokenEndpoint, riderId)
+            val initRes = ensureInitialized(context, tokenEndpoint, riderId, resolvedLocationId)
             if (initRes.isFailure) {
                 val err = initRes.exceptionOrNull()
                     ?: IllegalStateException("Unknown Terminal.initTerminal error")
@@ -706,10 +719,12 @@ object StripeTerminalBridge {
 
     suspend fun fetchEphemeralConnectionToken(
         endpointUrl: String,
-        riderId: String
+        riderId: String,
+        locationId: String = DEFAULT_TERMINAL_LOCATION_ID
     ): Result<String> = StripePaymentService.fetchTerminalConnectionToken(
         riderId = riderId,
-        endpointUrl = endpointUrl
+        endpointUrl = endpointUrl,
+        locationId = locationId
     )
 
     data class TerminalPaymentIntentResponse(
@@ -725,9 +740,10 @@ object StripeTerminalBridge {
         method: StripeCollectionMethod,
         locationId: String
     ): Result<TerminalPaymentIntentResponse> = withContext(Dispatchers.IO) {
-        if (!endpointUrl.startsWith("https://", ignoreCase = true)) {
-            return@withContext Result.failure(IllegalStateException("Terminal PaymentIntent endpoint is not configured."))
-        }
+        val targetUrl = endpointUrl.trim()
+            .takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: StripePaymentService.DEFAULT_TERMINAL_PAYMENT_INTENT_ENDPOINT
+        val resolvedLocationId = locationId.trim().ifBlank { DEFAULT_TERMINAL_LOCATION_ID }
         runCatching {
             val idToken = runCatching {
                 FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
@@ -738,33 +754,58 @@ object StripeTerminalBridge {
                 put("orderNumber", order.orderNumber)
                 put("restaurantId", order.restaurantId)
                 put("riderId", riderId)
+                put("amount", amountCents)
                 put("amountCents", amountCents)
                 put("amountEuro", amountEuro)
                 put("currency", "eur")
                 put("collectionChannel", method.wireValue)
-                if (locationId.isNotBlank()) {
-                    put("terminalLocationId", locationId)
-                }
+                put("terminalLocationId", resolvedLocationId)
+                put("locationId", resolvedLocationId)
                 put("captureMethod", "automatic")
             }
             val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
-                .url(endpointUrl)
+                .url(targetUrl)
                 .addHeader("Content-Type", "application/json")
                 .post(body)
             if (!idToken.isNullOrBlank()) {
                 reqBuilder.addHeader("Authorization", "Bearer $idToken")
             }
+            Log.i(TAG, "createTerminalPaymentIntent POST $targetUrl orderId=${order.id} locationId=$resolvedLocationId amountCents=$amountCents")
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Terminal PaymentIntent HTTP ${resp.code}")
+                    val detail = runCatching {
+                        val errJson = JSONObject(raw)
+                        val errObj = errJson.optJSONObject("error")
+                        errObj?.optString("message")
+                            ?.ifBlank { errObj.optString("status") }
+                            ?.takeIf { it.isNotBlank() }
+                            ?: errJson.optString("error").takeIf { it.isNotBlank() && !it.startsWith("{") }
+                            ?: errJson.optString("message")
+                    }.getOrDefault("").trim().ifBlank { raw.trim().take(240) }
+                    val msg = if (detail.isNotBlank()) {
+                        "Terminal PaymentIntent HTTP ${resp.code}: $detail"
+                    } else {
+                        "Terminal PaymentIntent HTTP ${resp.code}"
+                    }
+                    Log.w(TAG, msg)
+                    throw IllegalStateException(msg)
                 }
-                val json = JSONObject(raw)
-                val piId = json.optString("paymentIntentId").ifBlank { json.optString("id") }
-                val clientSecret = json.optString("clientSecret").ifBlank { json.optString("client_secret") }
+                val root = JSONObject(raw)
+                val primary = root.optJSONObject("result")
+                    ?: root.optJSONObject("data")
+                    ?: root
+                val piId = primary.optString("paymentIntentId")
+                    .ifBlank { primary.optString("id") }
+                    .ifBlank { root.optString("paymentIntentId") }
+                    .ifBlank { root.optString("id") }
+                val clientSecret = primary.optString("clientSecret")
+                    .ifBlank { primary.optString("client_secret") }
+                    .ifBlank { root.optString("clientSecret") }
+                    .ifBlank { root.optString("client_secret") }
                 if (piId.isBlank() || clientSecret.isBlank()) {
-                    throw IllegalStateException("Server did not return a valid PaymentIntent.")
+                    throw IllegalStateException("Server did not return a valid PaymentIntent (HTTP ${resp.code}).")
                 }
                 TerminalPaymentIntentResponse(paymentIntentId = piId, clientSecret = clientSecret)
             }

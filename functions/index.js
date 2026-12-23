@@ -21,13 +21,13 @@ const STRIPE_WEBHOOK_SECRET = defineSecret("STRIPE_WEBHOOK_SECRET");
 
 // Optional runtime parameters (non-secret)
 const STRIPE_TERMINAL_LOCATION_ID = defineString("STRIPE_TERMINAL_LOCATION_ID", {
-  default: "tml_GGs7hQAMpPd8lp",
+  default: "tml_G6s7hQANpPd8lp",
 });
 const PAY_PORTAL_BASE_URL = defineString("PAY_PORTAL_BASE_URL", {
   default: "",
 });
 
-const DEFAULT_TERMINAL_LOCATION_ID = "tml_GGs7hQAMpPd8lp";
+const DEFAULT_TERMINAL_LOCATION_ID = "tml_G6s7hQANpPd8lp";
 const DEFAULT_CURRENCY = "eur";
 const MIN_AMOUNT_CENTS = 50; // Stripe minimum for EUR is €0.50
 const MAX_AMOUNT_CENTS = 500000; // Safety cap €5,000.00 per delivery order
