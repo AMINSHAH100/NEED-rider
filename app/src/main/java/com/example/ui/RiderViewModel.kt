@@ -2572,6 +2572,8 @@ class RiderViewModel(application: Application) : AndroidViewModel(application) {
         order: DeliveryOrder,
         preferredMethod: StripeCollectionMethod = StripeCollectionMethod.PAYMENT_LINK_QR
     ) {
+        _stripePaymentSession.value = null
+        return
         val controls = _riderControlSettings.value
         val config = _stripeConfig.value
         if (!controls.stripePaymentCollectionEnabled || !config.isEnabled) {

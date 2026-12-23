@@ -2557,9 +2557,9 @@ object FirebaseRiderService {
             maintenanceMessage = resolveField("maintenanceMessage", ""),
             deliveryManTipsVisibleToRider = resolveField("deliveryManTipsVisibleToRider", true),
             pinVerificationEnabled = resolveField("pinVerificationEnabled", true),
-            stripePaymentCollectionEnabled = resolveField("stripePaymentCollectionEnabled", true),
-            stripeTapToPayEnabled = resolveField("stripeTapToPayEnabled", true),
-            stripeBluetoothReaderEnabled = resolveField("stripeBluetoothReaderEnabled", true)
+            stripePaymentCollectionEnabled = false,
+            stripeTapToPayEnabled = false,
+            stripeBluetoothReaderEnabled = false
         )
 
         val resolvedStripeConfig = StripePublicConfig(

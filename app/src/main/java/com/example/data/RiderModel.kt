@@ -53,10 +53,10 @@ data class RiderControlSettings(
     // Section 5: Business Setup Visibility & Verification Controls
     val deliveryManTipsVisibleToRider: Boolean = true,
     val pinVerificationEnabled: Boolean = true,
-    // Section 6: Stripe Flexible Payment Collection Controls (non-secret Rider capabilities)
-    val stripePaymentCollectionEnabled: Boolean = true,
-    val stripeTapToPayEnabled: Boolean = true,
-    val stripeBluetoothReaderEnabled: Boolean = true
+    // Section 6: Digital payment collection disabled (cash-only delivery flow)
+    val stripePaymentCollectionEnabled: Boolean = false,
+    val stripeTapToPayEnabled: Boolean = false,
+    val stripeBluetoothReaderEnabled: Boolean = false
 ) {
     val effectiveMaxActiveOrders: Int
         get() = if (!multiOrderStacking) 1 else maxActiveOrders.coerceIn(1, 10)

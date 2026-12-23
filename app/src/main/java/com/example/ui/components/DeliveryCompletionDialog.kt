@@ -218,7 +218,7 @@ fun DeliveryCompletionDialog(
                         Text(
                             text = when {
                                 isStripePaid ->
-                                    "✅ Stripe পেইড: €${String.format(Locale.US, "%.2f", order.effectiveOrderTotalEuro)} সম্পন্ন (ক্যাশ সংগ্রহ নেই)"
+                                    "✅ অনলাইন পেইড: €${String.format(Locale.US, "%.2f", order.effectiveOrderTotalEuro)} সম্পন্ন (ক্যাশ সংগ্রহ নেই)"
                                 isCod ->
                                     "ক্যাশ অন ডেলিভারি: €${String.format(Locale.US, "%.2f", order.totalBillEuro)} সংগ্রহ নিশ্চিত করুন"
                                 else ->
@@ -228,31 +228,6 @@ fun DeliveryCompletionDialog(
                             fontWeight = FontWeight.Bold,
                             color = if (isCod) CashGold else SuccessGreen
                         )
-                        if (isCod && enableStripeCollection) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenStripePayment()
-                                },
-                                enabled = !isUploading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("btn_completion_collect_stripe"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, BlueAccent.copy(alpha = 0.8f))
-                            ) {
-                                Icon(Icons.Default.QrCode2, contentDescription = null, tint = BlueAccent, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "ক্যাশের বদলে Stripe (QR / Tap to Pay) নিন",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
                         if (requireDeliveryPin) {
                             Text(
                                 text = if (order.deliveryPin.isNotBlank()) {

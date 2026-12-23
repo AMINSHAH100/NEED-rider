@@ -403,11 +403,9 @@ fun RiderDashboardScreen(
             requirePhotoProof = riderControlSettings.photoProofOfDelivery || requirePhotoProofOfDelivery,
             requireDeliveryPin = riderControlSettings.effectiveRequireDeliveryPin,
             showDeliveryManTips = riderControlSettings.deliveryManTipsVisibleToRider,
-            enableStripeCollection = riderControlSettings.stripePaymentCollectionEnabled && stripeConfig.isEnabled,
+            enableStripeCollection = false,
             isUploading = isUploadingDeliveryProof,
-            onOpenStripePayment = {
-                viewModel.openStripePaymentCollection(latestTargetOrder, StripeCollectionMethod.PAYMENT_LINK_QR)
-            },
+            onOpenStripePayment = {},
             onConfirmComplete = { photoUriString, note, verifiedDeliveryPin ->
                 viewModel.completeActiveOrder(
                     order = latestTargetOrder,
@@ -425,19 +423,6 @@ fun RiderDashboardScreen(
                     completionDialogOrder = null
                 }
             }
-        )
-    }
-
-    // Display Flexible Stripe Payment Collection Dialog (QR Payment Link + Tap to Pay / Terminal + Live Webhook)
-    stripePaymentSession?.let { activeStripeSession ->
-        StripePaymentCollectionDialog(
-            session = activeStripeSession,
-            stripeConfig = stripeConfig,
-            onSelectMethod = { method -> viewModel.switchStripeCollectionMethod(method) },
-            onRegenerateQrLink = { viewModel.generateStripePaymentLinkAndQr() },
-            onRetryTerminal = { useBt -> viewModel.startStripeTerminalFlow(useBluetoothReader = useBt) },
-            onRefreshCapabilities = { viewModel.refreshStripeHardwareCapabilities() },
-            onDismiss = { viewModel.closeStripePaymentCollection() }
         )
     }
 
@@ -1566,11 +1551,9 @@ fun RiderDashboardScreen(
                             isOrderChatEnabled = true,
                             allowCustomerChat = true,
                             allowRestaurantChat = true,
-                            enableStripeCollection = riderControlSettings.stripePaymentCollectionEnabled && stripeConfig.isEnabled,
-                            enableTapToPay = riderControlSettings.stripeTapToPayEnabled && stripeConfig.tapToPayEnabled,
-                            onOpenStripePayment = { preferredMethod ->
-                                viewModel.openStripePaymentCollection(order, preferredMethod)
-                            },
+                            enableStripeCollection = false,
+                            enableTapToPay = false,
+                            onOpenStripePayment = {},
                             onToggleMap = {
                                 expandedMapOrderId = if (expandedMapOrderId == order.id) null else order.id
                             },
@@ -2178,8 +2161,8 @@ private fun ActiveOrderCard(
     isOrderChatEnabled: Boolean = true,
     allowCustomerChat: Boolean = true,
     allowRestaurantChat: Boolean = true,
-    enableStripeCollection: Boolean = true,
-    enableTapToPay: Boolean = true,
+    enableStripeCollection: Boolean = false,
+    enableTapToPay: Boolean = false,
     onOpenStripePayment: (StripeCollectionMethod) -> Unit = { _ -> },
     onToggleMap: () -> Unit = {},
     onOpenChat: (OrderChatRole?) -> Unit = { _ -> },
@@ -2718,117 +2701,40 @@ private fun ActiveOrderCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Payment Settlement Banner + Flexible Stripe Collection Actions (QR / Payment Link / Tap to Pay)
+            // Payment Settlement Banner (Cash on Delivery / Pre-paid status)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (isBankPaid) SuccessGreen.copy(alpha = 0.15f) else Color(0xFF4A3410),
-                border = if (isStripePaid) BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)) else null,
+                border = if (isBankPaid) BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("active_order_payment_banner_${order.id}")
             ) {
-                Column(
+                Row(
                     modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = when {
-                                isStripePaid -> Icons.Default.Verified
-                                isBankPaid -> Icons.Default.CheckCircle
-                                else -> Icons.Default.Payments
-                            },
-                            contentDescription = "পেমেন্ট স্ট্যাটাস",
-                            tint = if (isBankPaid) SuccessGreen else Color(0xFFFFB74D),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isStripePaid ->
-                                    "✅ Stripe পেইড: €${String.format(Locale.US, "%.2f", order.effectiveOrderTotalEuro)} সম্পন্ন (ক্যাশ সংগ্রহ নেই)"
-                                isBankPaid ->
-                                    "✅ রেস্তোরাঁ পেইড: ব্যাংকে পরিশোধিত (ক্যাশ সংগ্রহ নেই)"
-                                else ->
-                                    "💵 ক্যাশ অন ডেলিভারি: গ্রাহক থেকে €${String.format(Locale.US, "%.2f", order.totalBillEuro)} সংগ্রহ করুন"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isBankPaid) SuccessGreen else Color(0xFFFFB74D),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (order.canCollectViaStripe && enableStripeCollection) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = { onOpenStripePayment(StripeCollectionMethod.PAYMENT_LINK_QR) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("btn_stripe_qr_${order.id}"),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = BlueAccent.copy(alpha = 0.24f),
-                                    contentColor = Color.White
-                                ),
-                                border = BorderStroke(1.dp, BlueAccent.copy(alpha = 0.65f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.QrCode2,
-                                    contentDescription = "Stripe QR Payment Link",
-                                    tint = BlueAccent,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "QR পেমেন্ট",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (enableTapToPay) {
-                                FilledTonalButton(
-                                    onClick = { onOpenStripePayment(StripeCollectionMethod.TAP_TO_PAY) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("btn_stripe_tap_${order.id}"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = OrangePrimary.copy(alpha = 0.22f),
-                                        contentColor = Color.White
-                                    ),
-                                    border = BorderStroke(1.dp, OrangePrimary.copy(alpha = 0.65f))
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Contactless,
-                                        contentDescription = "Tap to Pay",
-                                        tint = OrangeSecondary,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Tap to Pay",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = if (isBankPaid) Icons.Default.CheckCircle else Icons.Default.Payments,
+                        contentDescription = "পেমেন্ট স্ট্যাটাস",
+                        tint = if (isBankPaid) SuccessGreen else Color(0xFFFFB74D),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isStripePaid ->
+                                "✅ অনলাইন পেইড: €${String.format(Locale.US, "%.2f", order.effectiveOrderTotalEuro)} সম্পন্ন (ক্যাশ সংগ্রহ নেই)"
+                            isBankPaid ->
+                                "✅ রেস্তোরাঁ পেইড: ব্যাংকে পরিশোধিত (ক্যাশ সংগ্রহ নেই)"
+                            else ->
+                                "💵 ক্যাশ অন ডেলিভারি: গ্রাহক থেকে €${String.format(Locale.US, "%.2f", order.totalBillEuro)} সংগ্রহ করুন"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBankPaid) SuccessGreen else Color(0xFFFFB74D),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
